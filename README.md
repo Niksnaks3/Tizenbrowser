@@ -44,6 +44,18 @@ Niksnaks-browser is a [TizenBrew](https://github.com/reisxd/TizenBrew) module fo
 
 Green is used by TizenBrew for its module manager.
 
+### Watching on wmovies
+
+| Key | What it does |
+|---|---|
+| OK on Play, a server or an episode | Opens the player full screen |
+| OK | Play / pause |
+| Left / Right | Skip back / forward 10 seconds |
+| Up / Down | Select the player's own buttons (quality, subtitles) |
+| BACK | Close the player and go back to the movie page |
+
+If a server doesn't load, press BACK and pick another server.
+
 ## Install
 
 1. Install [TizenBrew](https://github.com/reisxd/TizenBrew) on your Samsung TV.

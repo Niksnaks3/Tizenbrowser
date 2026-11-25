@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Niksnaks-browser
 // @namespace    niksnaks
-// @version      0.1.0
+// @version      0.2.0
 // @description  Ad blocking, TV remote navigation and dark mode. Injected by TizenBrew on every page.
 // @match        *://*/*
 // @run-at       document-start
@@ -490,6 +490,7 @@
       if (w * h < screenArea * 0.5) continue;
 
       if (el.tagName === 'VIDEO' || el.querySelector('video, [data-niksnaks]')) continue;
+      if (el.tagName === 'IFRAME' && !isBlockedUrl(el.src)) continue;
       var fs = fullscreenEl();
       if (fs && (fs === el || el.contains(fs))) continue;
 
@@ -616,7 +617,7 @@
   var toastEl = null;
   var toastTimer = null;
   function toast(msg) {
-    if (!IS_TOP || ON_HOME) return;
+    if (ON_HOME || (!IS_TOP && window.innerWidth < 500)) return;
     if (!document.body) { onReady(function () { toast(msg); }); return; }
     if (!toastEl) {
       toastEl = el('div', { id: 'nk-toast', 'data-niksnaks': '' });
@@ -1008,7 +1009,65 @@
     var fs = fullscreenEl();
     if (fs) return fs.tagName === 'VIDEO' ? fs : fs.querySelector('video');
     if (focused && focused.tagName === 'VIDEO') return focused;
+    if (!IS_TOP) return bigVideo();
     return null;
+  }
+
+  function bigVideo() {
+    var vids = document.querySelectorAll('video');
+    var best = null, area = 0;
+    for (var i = 0; i < vids.length; i++) {
+      var r = vids[i].getBoundingClientRect();
+      if (r.width * r.height > area) { area = r.width * r.height; best = vids[i]; }
+    }
+    return area > 0 ? best : null;
+  }
+
+  function bigFrame() {
+    var frames = document.querySelectorAll('iframe');
+    var screen = window.innerWidth * window.innerHeight;
+    for (var i = 0; i < frames.length; i++) {
+      var r = frames[i].getBoundingClientRect();
+      if (r.width * r.height > screen * 0.5 && !isBlockedUrl(frames[i].src)) return frames[i];
+    }
+    return null;
+  }
+
+  function enterFrame(f) {
+    try { f.focus(); } catch (x) {}
+    try { f.contentWindow.focus(); } catch (x) {}
+  }
+
+  function playPause(video) {
+    if (video.paused) {
+      try { var p = video.play(); if (p && p.catch) p.catch(function () {}); } catch (x) {}
+      toast('Play');
+    } else {
+      video.pause();
+      toast('Paused');
+    }
+  }
+
+  function clock(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+
+  function seek(video, secs) {
+    var end = isFinite(video.duration) ? video.duration - 1 : Infinity;
+    video.currentTime = Math.max(0, Math.min(end, video.currentTime + secs));
+    toast((secs > 0 ? '+' : '') + secs + 's  ·  ' + clock(video.currentTime) +
+      (isFinite(video.duration) ? ' / ' + clock(video.duration) : ''));
+  }
+
+  function clickCenter() {
+    var hit = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+    if (!hit || hit === document.documentElement) return false;
+    if (hit.tagName === 'IFRAME') { enterFrame(hit); return true; }
+    navClick = true;
+    try { hit.click(); } finally { navClick = false; }
+    return true;
   }
 
   function exitFullscreen() {
@@ -1048,6 +1107,7 @@
     if (k === KEY.RED) { stop(e); if (IS_TOP) goHome(); else sendTop('home'); return; }
     if (k === KEY.YELLOW) { stop(e); if (IS_TOP) { if (barOpen) closeBar(); else openBar(); } else sendTop('bar'); return; }
     if (k === KEY.BLUE) { stop(e); if (IS_TOP) toggleDark(); else sendTop('dark'); return; }
+    if (tvOn && !barOpen) { tvKey(e); return; }
 
     // Typing in a text field
     if (isEditable(active)) {
@@ -1068,9 +1128,11 @@
     }
 
     // Video player
+    if (focused && !document.contains(focused)) focused = null;
     var video = findVideo();
     var fs = fullscreenEl();
-    if (fs || (video && focused === video)) {
+    var playerMode = fs || (video && (focused === video || (!IS_TOP && !focused)));
+    if (playerMode) {
       if (k === KEY.BACK || k === KEY.ESC) {
         stop(e);
         if (fs) exitFullscreen(); else goBack();
@@ -1078,15 +1140,36 @@
       }
       if (video && (k === KEY.LEFT || k === KEY.RIGHT)) {
         stop(e);
-        video.currentTime = Math.max(0, video.currentTime + (k === KEY.RIGHT ? 10 : -10));
+        seek(video, k === KEY.RIGHT ? 10 : -10);
         return;
       }
       if (video && k === KEY.ENTER) {
         stop(e);
-        if (video.paused) video.play(); else video.pause();
+        playPause(video);
         return;
       }
-      if (fs) return;  // let the site's player handle everything else
+      if (fs) return;
+    }
+
+    if (!IS_TOP && !focused) {
+      var inner = bigFrame();
+      if (inner && (k === KEY.ENTER || DIRS[k])) {
+        stop(e);
+        enterFrame(inner);
+        return;
+      }
+      if (k === KEY.ENTER && !video) {
+        stop(e);
+        clickCenter();
+        return;
+      }
+    }
+
+    if (!IS_TOP && focused && (k === KEY.BACK || k === KEY.ESC)) {
+      stop(e);
+      focused = null;
+      hideRing();
+      return;
     }
 
     if (DIRS[k]) {
@@ -1119,7 +1202,7 @@
   }, true);
 
   /* =====================================================================
-   * 13. FRAMES — keys pressed inside a player iframe are passed to the top
+   * 13. FRAMES — focus goes down into the player, BACK goes back up
    * ===================================================================== */
 
   function sendTop(cmd) {
@@ -1134,23 +1217,144 @@
       else if (cmd === 'dark') toggleDark();
       else if (cmd === 'bar') { if (barOpen) closeBar(); else openBar(); }
       else if (cmd === 'leave') {
-        // Find the iframe that sent it and put the focus ring back on it
-        var frames = document.querySelectorAll('iframe');
-        for (var i = 0; i < frames.length; i++) {
-          if (frames[i].contentWindow === e.source) {
-            window.focus();
-            frames[i].blur();
-            focusEl(frames[i]);
-            return;
-          }
-        }
         window.focus();
+        if (tvOn) { tvExit(); return; }
+        var frame = frameOf(e.source);
+        if (frame) { frame.blur(); focusEl(frame); }
       }
     });
   }
 
+  function frameOf(win) {
+    var frames = document.querySelectorAll('iframe');
+    for (var depth = 0; win && depth < 10; depth++) {
+      for (var i = 0; i < frames.length; i++) {
+        if (frames[i].contentWindow === win) return frames[i];
+      }
+      try { if (win.parent === win) break; win = win.parent; } catch (x) { break; }
+    }
+    return null;
+  }
+
+  if (!IS_TOP) {
+    setInterval(function () {
+      if (focused || window.innerWidth < 500 || !document.hasFocus() || bigVideo()) return;
+      var inner = bigFrame();
+      if (!inner) return;
+      if (!inner.__nkLoad) {
+        inner.__nkLoad = true;
+        inner.addEventListener('load', function () {
+          if (!focused && document.hasFocus()) enterFrame(inner);
+        });
+      }
+      if (document.activeElement !== inner) enterFrame(inner);
+    }, 800);
+  }
+
   /* =====================================================================
-   * 14. START
+   * 14. WMOVIES — big Play button, server/episode picking and a
+   *     full-screen player that the remote controls
+   * ===================================================================== */
+
+  var tvOn = false;
+  var tvBefore = null;
+
+  function tvPlayer() { return document.getElementById('player'); }
+  function tvFrame() { return document.getElementById('iframe'); }
+
+  function tvEnter() {
+    var frame = tvFrame();
+    if (!frame) return;
+    if (!tvOn) tvBefore = focused;
+    tvOn = true;
+    document.documentElement.classList.add('nk-tv');
+    hideRing();
+    if (bar && barOpen) closeBar();
+
+    var play = document.getElementById('play');
+    if (play && play.offsetWidth) {
+      navClick = true;
+      try { play.click(); } finally { navClick = false; }
+    }
+    frame.style.setProperty('display', 'block', 'important');
+
+    if (!frame.src || frame.src === 'about:blank') {
+      var server = document.querySelector('.servers li.active') || document.querySelector('.servers li');
+      if (server) server.click();
+    }
+
+    toast('OK = play/pause  ·  ◀ ▶ = 10s  ·  BACK = close');
+    var tries = 0;
+    (function grab() {
+      if (!tvOn) return;
+      enterFrame(frame);
+      if (++tries < 4) setTimeout(grab, 1200);
+    })();
+  }
+
+  function tvExit() {
+    if (!tvOn) return;
+    tvOn = false;
+    document.documentElement.classList.remove('nk-tv');
+    window.focus();
+    var back = tvBefore && document.contains(tvBefore) ? tvBefore : document.getElementById('play');
+    tvBefore = null;
+    var server = document.querySelector('.servers li.active');
+    focusEl(back && back.offsetWidth ? back : (server || tvFrame()));
+  }
+
+  function tvKey(e) {
+    var k = e.keyCode;
+    stop(e);
+    if (k === KEY.BACK || k === KEY.ESC || k === KEY.BACKSPACE) tvExit();
+    else enterFrame(tvFrame());
+  }
+
+  function setupWmovies() {
+    if (!IS_TOP || !matchSuffix({ 'wmovies.nl': true }, HOST)) return;
+
+    addStyle([
+      '#controls .report, #controls .views, #controls .comment, #controls .favorite, #controls .light,',
+      '#share-box, .sv-desc { display: none !important; }',
+      '#play { cursor: pointer; }',
+      'html.nk-tv, html.nk-tv body { overflow: hidden !important; }',
+      'html.nk-tv #player { position: fixed !important; top: 0 !important; left: 0 !important;',
+      '  width: 100vw !important; height: 100vh !important; max-width: none !important; margin: 0 !important;',
+      '  padding: 0 !important; z-index: 2147483640 !important; background: #000 !important; transform: none !important; }',
+      'html.nk-tv #player #iframe { display: block !important; position: absolute !important; top: 0 !important;',
+      '  left: 0 !important; width: 100% !important; height: 100% !important; }',
+      'html.nk-tv #play { display: none !important; }',
+      'html.nk-tv #nk-ring { display: none !important; }'
+    ].join('\n'));
+
+    var player = tvPlayer();
+    if (!player) return;
+
+    function tagItems() {
+      var items = document.querySelectorAll('#play, .servers li, #controls .item, .go2ep');
+      for (var i = 0; i < items.length; i++) {
+        if (!items[i].hasAttribute('tabindex')) items[i].setAttribute('tabindex', '0');
+      }
+    }
+    tagItems();
+    var eps = document.getElementById('episodes');
+    if (eps && window.MutationObserver) new MutationObserver(tagItems).observe(eps, { childList: true, subtree: true });
+
+    document.addEventListener('click', function (e) {
+      if (!navClick && !e.isTrusted) return;
+      var t = e.target && e.target.closest ? e.target : null;
+      if (!t) return;
+      if (!tvOn && t.closest('#play, .servers li, #episodes .episodes a')) setTimeout(tvEnter, 0);
+    }, true);
+
+    setTimeout(function () {
+      var play = document.getElementById('play');
+      if (!focused && play && play.offsetWidth) focusEl(play);
+    }, 600);
+  }
+
+  /* =====================================================================
+   * 15. START
    * ===================================================================== */
 
   // Ask Tizen for the colour keys too (TizenBrew also does this from package.json)
@@ -1166,5 +1370,6 @@
     if (document.querySelector('meta[name="niksnaks-home"]')) return;
     buildBar();
     if (IS_TOP) initDark();  // frames are handled by the page's own dark mode
+    setupWmovies();
   });
 })();
