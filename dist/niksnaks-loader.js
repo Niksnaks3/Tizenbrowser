@@ -19,11 +19,11 @@
     }
   } catch (e) {}
   try { console.log('[Niksnaks] live script unavailable, using built-in copy'); } catch (e) {}
-  // ---- Fallback: built-in copy (version 0.1.5) ----
+  // ---- Fallback: built-in copy (version 0.1.6) ----
 // ==UserScript==
 // @name         Niksnaks-browser
 // @namespace    niksnaks
-// @version      0.1.5
+// @version      0.1.6
 // @description  Ad blocking, TV remote navigation and dark mode. Injected by TizenBrew on every page.
 // @match        *://*/*
 // @run-at       document-start
@@ -45,7 +45,7 @@
 
   // Must match "websiteURL" in package.json
   var HOME_URL = 'https://niksnaks3.github.io/Tizenbrowser/';
-  var VERSION = '0.1.5';  // set by tools/release.py
+  var VERSION = '0.1.6';  // set by tools/release.py
 
   var KEY = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -521,6 +521,7 @@
       if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
       if (!(parseInt(cs.zIndex, 10) >= 100)) continue;
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (cs.pointerEvents === 'none') continue;
 
       var r = el.getBoundingClientRect();
       var w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
@@ -532,9 +533,10 @@
       if (fs && (fs === el || el.contains(fs))) continue;
 
       var text = (el.textContent || '').replace(/\s+/g, ' ');
-      var invisible = parseFloat(cs.opacity) < 0.15 ||
+      var media = /^(IFRAME|EMBED|OBJECT|CANVAS|IMG|PICTURE|SVG)$/i.test(el.tagName);
+      var invisible = !media && (parseFloat(cs.opacity) < 0.15 ||
         (alphaOf(cs.backgroundColor) < 0.05 && cs.backgroundImage === 'none' &&
-         !el.querySelector('img, iframe, svg, canvas, picture'));
+         !el.querySelector('img, iframe, svg, canvas, picture')));
       var bait = text.length < 200 && BAIT_TEXT.test(text);
       var bigLink = el.tagName === 'A';
       var adFrame = el.tagName === 'IFRAME' && isBlockedUrl(el.src);
